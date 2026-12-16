@@ -1,0 +1,25 @@
+@media (prefers-reduced-motion: no-preference) {
+  button, a.secondary { transition: background .18s, transform .18s; }
+  button:active:enabled { transform: translateY(2px); }
+  .panel, dialog[open] { animation: enter .25s ease-out; }
+  .paper { animation: unfold .47s ease-out; }
+  #drawing { display: block; margin: 24px auto 12px; width: 88px; animation: shake .55s ease-in-out infinite alternate; }
+  .confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 9; }
+  .confetti i { position: absolute; left: var(--x); top: -16px; width: 8px; height: 14px; background: #ff7364; animation: fall 1.95s var(--delay) ease-in forwards; }
+  .confetti i:nth-child(3n) { background: #ffc342; border-radius: 9px; }
+  .confetti i:nth-child(3n+1) { background: #48bb91; }
+}
+@keyframes enter {
+  from { opacity: 0; transform: translateY(5px); }
+}
+@keyframes unfold {
+  from { opacity: 0; transform: rotate(-7deg) scale(.75); }
+}
+@keyframes shake {
+  0% { transform: rotate(-14deg); }
+  50% { transform: translateY(-13px) scale(1.07); }
+  100% { transform: rotate(14deg); }
+}
+@keyframes fall {
+  to { transform: translate(var(--drift), 106vh) rotate(640deg); }
+}

@@ -2,7 +2,7 @@ globalThis.Archivo = (() => {
   'use strict';
   const key = 'amigoSecreto.v2';
   const legacyKey = 'amigoSecreto.v1';
-  const statuses = ['pending', 'copied', 'sent', 'viewed'];
+  const statuses = ['pending', 'copied', 'sent', 'viewed', 'unknown'];
   const maxPeople = 500;
   const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 
@@ -34,7 +34,7 @@ globalThis.Archivo = (() => {
       event.step = result ? 3 : people.length ? 1 : 0;
       event.wishes = people.map(() => '');
       // La versión anterior mezclaba copias, envíos y aperturas.
-      event.status = people.map(name => data.seen?.includes(name) ? 'copied' : 'pending');
+      event.status = people.map(name => data.seen?.includes(name) ? 'unknown' : 'pending');
       return event;
     }
     check(typeof data.id === 'string' && /^[a-f0-9]{32}$/.test(data.id));

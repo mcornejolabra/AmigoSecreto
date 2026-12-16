@@ -1,0 +1,4 @@
+# Resultados y respaldos privados
+*.sqlite
+*.sqlite-*
+amigo-secreto-????-??-??.json

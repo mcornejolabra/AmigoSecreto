@@ -1,441 +1,346 @@
 (() => {
   'use strict';
-
-  const $ = id => document.getElementById(id);
-  const cloneTemplate = id => $(id).content.cloneNode(true);
-  const storageKey = 'amigoSecreto.v1';
-  const linkKey = 'navidad';
-
-  // Enlaces personales. Se conserva el formato UTF-8 + XOR + hexadecimal.
-  function encodeLink(data) {
-    const bytes = new TextEncoder().encode(JSON.stringify(data));
-    return 'as' + Array.from(bytes, (byte, i) => {
-      const value = byte ^ linkKey.charCodeAt(i % linkKey.length);
-      return value.toString(16).padStart(2, '0');
-    }).join('');
-  }
-
-  function decodeLink(hash) {
-    if (!/^as([0-9a-f]{2})+$/.test(hash)) return null;
-
-    try {
-      const hex = hash.slice(2);
-      const bytes = new Uint8Array(hex.length / 2);
-      for (let i = 0; i < bytes.length; i++) {
-        const value = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-        bytes[i] = value ^ linkKey.charCodeAt(i % linkKey.length);
-      }
-      return JSON.parse(new TextDecoder().decode(bytes));
-    } catch {
-      return null;
-    }
-  }
-
-  function eventDetails(name, budget, date) {
-    const details = [];
-    if (name) details.push(name);
-    if (budget) details.push('Presupuesto: ' + budget);
-    if (date) {
-      const [year, month, day] = date.split('-').map(Number);
-      const formatted = new Date(year, month - 1, day).toLocaleDateString('es-CL', {
-        weekday: 'long', day: 'numeric', month: 'long'
-      });
-      details.push('Entrega: ' + formatted);
-    }
-    return details;
-  }
-
-  function createPaper(recipient) {
-    const paper = cloneTemplate('paperTemplate');
-    paper.querySelector('.who').textContent = recipient;
-    return paper;
-  }
-
-  function showPersonalLink(token) {
-    document.querySelector('.wrap').hidden = true;
-    $('reveal').hidden = false;
-    $('revealTitle').textContent = `Hola, ${token.g}`;
-    const info = $('revealInfo');
-    info.textContent = eventDetails(token.e, token.b, token.d).join(' · ');
-    info.hidden = !info.textContent;
-
-    $('openSlip').addEventListener('click', () => {
-      $('revealTitle').textContent = `${token.g}, le regalas a…`;
-      $('closedSlip').replaceWith(createPaper(token.r));
-      info.classList.remove('reveal-info');
-      $('revealNote').hidden = false;
-    });
-  }
-
-  const token = decodeLink(location.hash.slice(1));
-  if (token) {
-    showPersonalLink(token);
+  const { $, clone } = UI;
+  window.addEventListener('hashchange', () => location.reload());
+  if (location.hash.length > 1) {
+    Resultados.personal(location.hash.slice(1));
     return;
   }
 
-  // Datos del organizador guardados en este navegador.
-  const state = {
-    ev: { name: '', budget: '', date: '' },
-    people: [],
-    ex: [],
-    result: null,
-    seen: []
-  };
+  let book, event, writable = true, ready = false;
+  const steps = ['event', 'participants', 'drawCard', 'postDraw'];
+  const heroText = $('heroNote').textContent;
+
+  function warning(message) {
+    $('storageWarning').textContent = message;
+    $('storageWarning').hidden = false;
+    $('saved').textContent = 'Cambios sin guardar. Exporta una copia desde Mis sorteos.';
+  }
 
   try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) Object.assign(state, JSON.parse(saved));
+    book = Archivo.load();
   } catch {
-    // Se puede iniciar un sorteo aunque el navegador no permita leer los datos.
+    writable = false;
+    const fresh = Archivo.create();
+    book = { version: 2, events: [fresh], active: fresh.id };
+    warning('No pudimos abrir los datos locales. Se conservaron sin cambios. Esta sesión funciona en memoria.');
   }
 
   function save() {
+    if (!writable) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
+      Archivo.save(book);
+      $('storageWarning').hidden = true;
+      $('saved').textContent = 'Guardado en este navegador';
     } catch {
-      // Si el almacenamiento está bloqueado, los datos quedan en memoria.
+      warning('No se pudo guardar el sorteo en el navegador.');
     }
   }
 
-  function invalidate() {
-    state.result = null;
-    state.seen = [];
+  function countdown() {
+    $('heroNote').textContent = UI.countdown(event.ev.date) || heroText;
   }
 
-  function baseUrl() {
-    const url = (state.base || '').trim();
-    if (url) return url.split('#')[0];
-    return /^https?:/.test(location.href) ? location.href.split('#')[0] : '';
-  }
-
-  function linkFor(person) {
-    const { name, budget, date } = state.ev;
-    return baseUrl() + '#' + encodeLink({
-      g: person, r: state.result[person], e: name, b: budget, d: date
+  function renderSteps() {
+    steps.forEach((name, i) => { $(name).hidden = i !== event.step; });
+    document.querySelectorAll('[data-step]').forEach(button => {
+      const step = Number(button.dataset.step);
+      if (step === event.step) button.setAttribute('aria-current', 'step');
+      else button.removeAttribute('aria-current');
+      button.classList.toggle('done', step < event.step);
+      button.disabled = (step === 3 && !event.result) || (step === 2 && !ready);
     });
-  }
-
-  // Listas de participantes, exclusiones y resultados.
-  function renderParticipants() {
-    const count = state.people.length;
-    $('count').textContent = count ? `(${count})` : '';
-    $('noPeople').hidden = count > 0;
-
-    $('chips').replaceChildren(...state.people.map((person, index) => {
-      const chip = cloneTemplate('participantTemplate');
-      const button = chip.querySelector('button');
-      button.before(person);
-      button.dataset.del = index;
-      button.setAttribute('aria-label', `Quitar ${person}`);
-      return chip;
-    }));
-
-    for (const select of [$('exA'), $('exB')]) {
-      select.replaceChildren(new Option('Elegir…', ''), ...state.people.map(name => new Option(name, name)));
-    }
-
-    $('exList').replaceChildren(...state.ex.map(([a, b], index) => {
-      const exclusion = cloneTemplate('exclusionTemplate');
-      exclusion.querySelector('b').textContent = `${a} ↔ ${b}`;
-      exclusion.querySelector('button').dataset.ex = index;
-      return exclusion;
-    }));
-  }
-
-  function renderResults() {
-    const eventName = state.ev.name;
-    const subject = 'Tu amigo secreto' + (eventName ? ' – ' + eventName : '');
-    $('people').replaceChildren(...state.people.map((person, index) => {
-      const row = cloneTemplate('personTemplate');
-      const message = `Hola ${person}! 🎁 Este es tu link del amigo secreto${eventName ? ' (' + eventName + ')' : ''}. Ábrelo cuando nadie esté mirando: ${linkFor(person)}`;
-      const body = encodeURIComponent(message);
-      row.querySelector('b').prepend(person);
-      row.querySelector('small').textContent = state.seen.includes(person) ? 'Link copiado' : 'Sin enviar';
-      row.querySelector('[data-copy]').dataset.copy = index;
-      row.querySelector('[data-p]').dataset.p = index;
-      row.querySelector('a.wa').href = `https://wa.me/?text=${body}`;
-      row.querySelector('a.sec').href = `mailto:?subject=${encodeURIComponent(subject)}&body=${body}`;
-      row.querySelectorAll('[data-sent]').forEach(link => { link.dataset.sent = index; });
-      return row;
-    }));
-  }
-
-  function renderMeta() {
-    const { name, budget, date } = state.ev;
-    $('meta').replaceChildren(...eventDetails(name, budget, date).map(text => {
-      const span = document.createElement('span');
-      span.textContent = text;
-      return span;
-    }));
-  }
-
-  function render() {
-    renderParticipants();
-    const ready = state.people.length >= 3;
     $('drawBtn').disabled = !ready;
-    $('drawHint').textContent = ready
-      ? 'Nadie puede tocarse a sí mismo ni a sus exclusiones.'
-      : 'Agrega al menos 3 participantes para sortear.';
-    $('preDraw').hidden = !!state.result;
-    $('postDraw').hidden = !state.result;
-    if (state.result) renderResults();
-    renderMeta();
+  }
+
+  function renderReview() {
+    const { ev, people, ex } = event;
+    $('reviewName').textContent = ev.name || 'Amigo Secreto';
+    $('reviewMeta').textContent = UI.details({ b: ev.budget, d: ev.date });
+    $('reviewPeople').textContent = people.join(' · ');
+    $('reviewEx').textContent = ex.length ? 'Exclusiones entre ' + ex.map(pair => pair.join(' y ')).join(', ') : '';
+    $('summary').textContent = people.length + ' participantes. Cada persona dará y recibirá un regalo.';
+    $('privateOption').hidden = !Compartir.available;
+    $('keyField').hidden = !$('useServer').checked;
+    $('modeHint').textContent = $('useServer').checked
+      ? 'Cada enlace tendrá un identificador aleatorio. Cualquier persona que lo reciba podrá abrirlo.'
+      : 'El sorteo se guarda en este navegador. Cada enlace contiene un resultado codificado y seguirá funcionando si repites el sorteo.';
+  }
+
+  function go(step, focus = true) {
+    if (event.result && step !== 3) return unlock(step);
+    if (step === 3 && !event.result) return;
+    if (step === 2 && !ready) step = 1;
+    event.step = step;
+    if (step === 1) renderParticipants();
+    if (step === 2) renderReview();
+    if (step === 3) Resultados.render(event, save);
+    renderSteps();
     save();
-  }
-
-  // Edición del intercambio.
-  for (const key of ['name', 'budget', 'date']) {
-    const input = $('ev' + key[0].toUpperCase() + key.slice(1));
-    input.value = state.ev[key] || '';
-    input.addEventListener('input', () => {
-      state.ev[key] = input.value;
-      renderMeta();
-      if (state.result) renderResults();
-      save();
-    });
-  }
-
-  $('addForm').addEventListener('submit', event => {
-    event.preventDefault();
-    const names = $('nameIn').value.split(/[,;\n]/).map(name => name.trim()).filter(Boolean);
-    const duplicates = [];
-    for (const name of names) {
-      if (state.people.some(person => person.toLowerCase() === name.toLowerCase())) {
-        duplicates.push(name);
-      } else {
-        state.people.push(name);
-      }
+    if (focus) {
+      $(steps[step]).querySelector('h2').focus({ preventScroll: true });
+      $('steps').scrollIntoView({ block: 'nearest' });
     }
+  }
+
+  function activate(next) {
+    event = next;
+    book.active = event.id;
+    $('evName').value = event.ev.name;
+    $('evBudget').value = event.ev.budget;
+    $('evDate').value = event.ev.date;
     $('nameIn').value = '';
-    $('nameIn').focus();
-    if (names.length > duplicates.length) invalidate();
-    render();
-    if (duplicates.length) {
-      showMessage('Nombre repetido', `${duplicates.join(', ')} ya está en la lista. Usa apellido o inicial para diferenciar.`);
-    }
-  });
-
-  $('chips').addEventListener('click', event => {
-    const button = event.target.closest('[data-del]');
-    if (!button) return;
-    const [name] = state.people.splice(Number(button.dataset.del), 1);
-    state.ex = state.ex.filter(pair => !pair.includes(name));
-    invalidate();
-    render();
-  });
-
-  $('exAdd').addEventListener('click', () => {
-    const a = $('exA').value;
-    const b = $('exB').value;
-    if (!a || !b || a === b) return;
-    if (!state.ex.some(pair => pair.includes(a) && pair.includes(b))) state.ex.push([a, b]);
-    invalidate();
-    render();
-  });
-
-  $('exList').addEventListener('click', event => {
-    const button = event.target.closest('[data-ex]');
-    if (!button) return;
-    state.ex.splice(Number(button.dataset.ex), 1);
-    invalidate();
-    render();
-  });
-
-  // Sorteo con retroceso sobre un orden aleatorio.
-  function shuffle(list) {
-    for (let i = list.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [list[i], list[j]] = [list[j], list[i]];
-    }
-    return list;
+    $('useServer').checked = false;
+    $('publishKey').value = '';
+    $('exclusions').open = !!event.ex.length;
+    $('privateOption').open = false;
+    $('people').replaceChildren();
+    countdown();
+    renderParticipants();
+    go(event.step, false);
   }
 
-  function blocked(a, b) {
-    return a === b || state.ex.some(pair => pair.includes(a) && pair.includes(b));
+  for (const key of ['name', 'budget', 'date']) {
+    const field = $('ev' + key[0].toUpperCase() + key.slice(1));
+    field.oninput = () => {
+      if (event.result) return;
+      event.ev[key] = field.value;
+      countdown();
+      save();
+    };
   }
+  document.querySelectorAll('[data-step]').forEach(button => {
+    button.onclick = () => go(Number(button.dataset.step));
+  });
+  $('eventForm').onsubmit = e => { e.preventDefault(); go(1); };
+  $('useServer').onchange = renderReview;
 
-  function draw() {
-    const givers = shuffle([...state.people]);
-    const used = new Set();
-    const result = Object.create(null);
-
-    function assign(index) {
-      if (index === givers.length) return true;
-      const giver = givers[index];
-      for (const recipient of shuffle([...state.people])) {
-        if (used.has(recipient) || blocked(giver, recipient)) continue;
-        used.add(recipient);
-        result[giver] = recipient;
-        if (assign(index + 1)) return true;
-        used.delete(recipient);
-        delete result[giver];
+  function wishes(index) {
+    const area = document.createElement('textarea');
+    area.maxLength = 400;
+    area.value = event.wishes[index];
+    area.placeholder = 'Ej. Una novela, café en grano o una planta';
+    area.setAttribute('aria-label', 'Ideas de regalo');
+    UI.dialog('Deseos de ' + event.people[index], 'Solo se incluyen en el papelito de quien le regala.', {
+      yes: 'Guardar', cancel: 'Cancelar', extra: area,
+      action() {
+        event.wishes[index] = area.value.trim();
+        renderParticipants();
+        save();
       }
-      return false;
-    }
-
-    return assign(0) ? result : null;
-  }
-
-  function doDraw() {
-    const result = draw();
-    $('drawErr').hidden = !!result;
-    if (!result) {
-      $('drawErr').textContent = 'No hay forma de sortear con estas exclusiones. Quita alguna e intenta de nuevo.';
-      return;
-    }
-    state.result = result;
-    state.seen = [];
-    render();
-  }
-
-  $('drawBtn').addEventListener('click', doDraw);
-  $('redraw').addEventListener('click', () => {
-    confirmBox(
-      '¿Volver a sortear?',
-      'Se perderá el sorteo actual y los links que ya enviaste mostrarán el resultado antiguo.',
-      'Sí, sortear de nuevo',
-      doDraw
-    );
-  });
-  $('edit').addEventListener('click', () => {
-    confirmBox(
-      '¿Editar participantes?',
-      'El sorteo actual se borrará y habrá que sortear otra vez.',
-      'Sí, editar',
-      () => {
-        invalidate();
-        render();
-      }
-    );
-  });
-
-  // Diálogos y consulta del resultado en el mismo dispositivo.
-  const modal = $('modal');
-  const modalBody = $('mBody');
-  let lastFocus = null;
-
-  function openModal(title, content) {
-    if (modal.hidden) lastFocus = document.activeElement;
-    $('mTitle').textContent = title;
-    modalBody.replaceChildren(content);
-    modal.hidden = false;
-    modalBody.querySelector('button').focus();
-  }
-
-  function closeModal() {
-    modal.hidden = true;
-    $('mTitle').textContent = '';
-    modalBody.replaceChildren();
-    lastFocus?.focus();
-  }
-
-  function showMessage(title, message) {
-    const content = cloneTemplate('messageTemplate');
-    content.querySelector('p').textContent = message;
-    openModal(title, content);
-  }
-
-  function confirmBox(title, message, yes, onConfirm, cancel = 'Cancelar') {
-    const content = cloneTemplate('confirmTemplate');
-    content.querySelector('p').textContent = message;
-    content.querySelector('[data-x]').textContent = cancel;
-    const confirm = content.querySelector('[data-yes]');
-    confirm.textContent = yes;
-    confirm.addEventListener('click', () => {
-      closeModal();
-      onConfirm();
     });
-    openModal(title, content);
   }
 
-  modalBody.addEventListener('click', event => {
-    if (event.target.closest('[data-x]')) closeModal();
-  });
-
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !modal.hidden) closeModal();
-  });
-
-  function showResult(person) {
-    const content = cloneTemplate('resultTemplate');
-    content.prepend(createPaper(state.result[person]));
-    const hint = content.querySelector('.hint');
-    hint.textContent = eventDetails('', state.ev.budget, state.ev.date).join(' · ');
-    hint.hidden = !hint.textContent;
-    content.querySelector('[data-hide]').addEventListener('click', () => {
-      markSent(person);
-      closeModal();
-      render();
-    });
-    openModal(`${person}, te tocó regalarle a…`, content);
+  function renderParticipants() {
+    const { people, ex } = event;
+    $('count').textContent = people.length ? '(' + people.length + ')' : '';
+    $('chips').replaceChildren(...people.map((name, index) => {
+      const item = clone('participantTemplate');
+      item.querySelector('.avatar').textContent = Array.from(name)[0].toUpperCase();
+      item.querySelector('b').textContent = name;
+      const remove = item.querySelector('[data-del]');
+      remove.setAttribute('aria-label', 'Quitar a ' + name);
+      remove.onclick = () => {
+        Participantes.remove(event, index);
+        renderParticipants();
+        save();
+      };
+      const wish = item.querySelector('[data-wish]');
+      wish.setAttribute('aria-label', 'Deseos de ' + name);
+      wish.classList.toggle('filled', !!event.wishes[index]);
+      if (event.wishes[index]) wish.querySelector('span').textContent = 'Editar deseos';
+      wish.onclick = () => wishes(index);
+      return item;
+    }));
+    for (const select of [$('exA'), $('exB')]) {
+      select.replaceChildren(new Option('Elegir…', ''), ...people.map(name => new Option(name, name)));
+    }
+    $('exCount').textContent = ex.length ? '(' + ex.length + ')' : '(opcional)';
+    $('exList').replaceChildren(...ex.map(([a, b], index) => {
+      const item = clone('exclusionTemplate');
+      item.querySelector('span').textContent = a + ' ↔ ' + b;
+      item.querySelector('button').onclick = () => {
+        ex.splice(index, 1);
+        renderParticipants();
+        save();
+      };
+      return item;
+    }));
+    ready = !!Sorteo.match(people, ex);
+    $('drawErr').hidden = ready || people.length < 3;
+    $('drawErr').textContent = 'Con estas exclusiones no todos pueden recibir un regalo. Quita una pareja o agrega participantes.';
+    renderSteps();
   }
 
-  function confirmPerson(person) {
-    const message = state.seen.includes(person)
-      ? `Ya viste tu papelito. Si no eres ${person}, no mires.`
-      : 'Asegúrate de que nadie más esté mirando la pantalla.';
-    confirmBox(`¿Eres ${person}?`, message, 'Sí, mostrar', () => showResult(person), 'No soy yo');
+  function add(entries) {
+    const { duplicates, added } = Participantes.add(event, entries);
+    if (added) {
+      renderParticipants();
+      save();
+    }
+    if (duplicates.length) UI.dialog('Nombres repetidos', 'Se omitieron los nombres que ya estaban en la lista. Usa una inicial o un apellido para distinguirlos.\n' + duplicates.join(', '));
+    else if (added) UI.toast(added === 1 ? 'Participante agregado' : added + ' participantes agregados');
   }
 
-  // Envío y copiado de enlaces.
-  $('baseUrl').value = state.base || baseUrl();
-  $('baseUrl').addEventListener('change', () => {
-    state.base = $('baseUrl').value;
-    render();
-  });
-
-  function markSent(person) {
-    if (!state.seen.includes(person)) state.seen.push(person);
-  }
-
-  async function copy(text, button) {
+  $('addForm').onsubmit = e => {
+    e.preventDefault();
+    if (event.result) return;
     try {
-      await navigator.clipboard.writeText(text);
-      if (button.textContent === '¡Copiado!') return;
-      const label = button.textContent;
-      button.textContent = '¡Copiado!';
-      setTimeout(() => { button.textContent = label; }, 1600);
-    } catch {
-      const content = cloneTemplate('copyTemplate');
-      const textarea = content.querySelector('textarea');
-      textarea.value = text;
-      openModal('Copia este texto', content);
-      textarea.select();
-    }
-  }
+      add($('nameIn').value.split(/[,;\n]/).map(value => [value.trim()]));
+      $('nameIn').value = '';
+      $('nameIn').focus();
+    } catch (error) { UI.error(error); }
+  };
 
-  function missingUrl() {
-    $('baseUrl').focus();
-    showMessage('Falta la dirección', 'Pega arriba la dirección donde publicaste la página para generar los links.');
-  }
+  $('importBtn').onclick = () => $('importFile').click();
+  $('importFile').onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file || event.result) return;
+    UI.busy('Leyendo participantes…');
+    try {
+      const entries = await Participantes.read(file);
+      UI.confirm('Importar lista', 'Se encontraron ' + entries.length + ' nombres. Se usará la primera columna para los nombres y la segunda para los deseos.\n' +
+        entries.slice(0, 4).map(([name, wish]) => [name, wish].filter(Boolean).join(' — ')).join('\n'), 'Agregar a la lista', () => {
+        try { add(entries); } catch (error) { UI.error(error); }
+      });
+    } catch (error) { UI.error(error); }
+  };
 
-  $('people').addEventListener('click', async event => {
-    const button = event.target.closest('[data-p], [data-copy], [data-sent]');
-    if (!button) return;
-    const { p, copy: copyIndex, sent } = button.dataset;
-    if (p !== undefined) {
-      confirmPerson(state.people[p]);
-      return;
-    }
-
-    const person = state.people[copyIndex ?? sent];
-    const status = button.closest('.prow').querySelector('small');
-    if (copyIndex !== undefined) {
-      if (!baseUrl()) return missingUrl();
-      await copy(linkFor(person), button);
-      status.textContent = 'Link copiado';
-    } else {
-      status.textContent = 'Enviado';
-    }
-    markSent(person);
+  $('exForm').onsubmit = e => {
+    e.preventDefault();
+    if (event.result) return;
+    const a = $('exA').value, b = $('exB').value;
+    if (!a || !b || a === b) return UI.toast('Elige dos personas diferentes.');
+    if (event.ex.some(pair => pair.includes(a) && pair.includes(b))) return UI.toast('Esa pareja ya está excluida.');
+    event.ex.push([a, b]);
+    renderParticipants();
     save();
-  });
+  };
 
-  $('copyAll').addEventListener('click', event => {
-    if (!baseUrl()) return missingUrl();
-    const links = state.people.map(person => `${person}: ${linkFor(person)}`).join('\n');
-    copy(links, event.currentTarget);
-  });
+  async function draw() {
+    const hosted = Compartir.available && $('useServer').checked;
+    const key = $('publishKey').value;
+    if (hosted && !key) {
+      $('privateOption').open = true;
+      $('publishKey').focus();
+      return UI.toast('Ingresa la clave de publicación del servidor.');
+    }
+    const result = Sorteo.match(event.people, event.ex, true);
+    if (!result) return go(1);
+    UI.busy('Mezclando los papelitos…');
+    try {
+      const remote = hosted ? await Compartir.publish({ ...event, result }, key) : null;
+      if (!UI.reduced()) await new Promise(resolve => setTimeout(resolve, 920));
+      event.result = result;
+      event.hosted = remote;
+      event.status = event.people.map(() => 'pending');
+      $('publishKey').value = '';
+      UI.close();
+      go(3);
+      UI.celebrate();
+    } catch (error) { UI.error(error); }
+  }
+  $('drawBtn').onclick = draw;
 
-  render();
+  function unlock(step, redraw = false) {
+    const hosted = !!event.hosted;
+    const message = hosted
+      ? 'Se revocarán los enlaces publicados y se borrará este resultado. Para publicar otro sorteo tendrás que ingresar tu clave.'
+      : 'Se borrará este resultado. Los enlaces que ya compartiste seguirán mostrando el sorteo anterior.';
+    UI.confirm(redraw ? '¿Volver a sortear?' : '¿Editar el sorteo?', message, redraw ? 'Volver a sortear' : 'Sí, editar', async () => {
+      if (hosted) {
+        UI.busy('Revocando los enlaces…');
+        try { await Compartir.manage(event, 'revoke'); }
+        catch (error) { return UI.error(error); }
+        UI.close();
+      }
+      event.hosted = null;
+      event.result = null;
+      event.status = event.people.map(() => 'pending');
+      $('people').replaceChildren();
+      $('useServer').checked = hosted;
+      $('privateOption').open = hosted;
+      go(step);
+      if (redraw && !hosted) draw();
+    });
+  }
+  $('edit').onclick = () => unlock(1);
+  $('redraw').onclick = () => unlock(2, true);
+
+  function selectEvent(item) {
+    UI.close();
+    activate(item);
+  }
+
+  function deleteEvent(item) {
+    const revoke = item.hosted && item.hosted.origin === location.origin && Compartir.available;
+    const message = revoke
+      ? 'También se revocarán los enlaces del servidor.'
+      : 'Se eliminará la copia local. Los enlaces compartidos seguirán funcionando.';
+    UI.confirm('¿Eliminar ' + (item.ev.name || 'este sorteo') + '?', message, 'Eliminar sorteo', async () => {
+      if (revoke) {
+        UI.busy('Revocando enlaces…');
+        try { await Compartir.manage(item, 'revoke'); }
+        catch (error) { return UI.error(error); }
+        UI.close();
+      }
+      book.events = book.events.filter(other => other !== item);
+      if (!book.events.length) book.events.push(Archivo.create());
+      activate(item === event ? book.events[0] : event);
+    });
+  }
+
+  $('eventsBtn').onclick = () => {
+    const content = clone('eventsTemplate');
+    for (const [index, item] of book.events.entries()) {
+      const row = clone('eventItem');
+      const select = row.querySelector('.event-select');
+      const name = item.ev.name || 'Sorteo ' + (index + 1);
+      if (item === event) select.setAttribute('aria-current', 'true');
+      select.querySelector('b').textContent = name;
+      select.querySelector('small').textContent = item.people.length + ' participantes · ' + (item.result ? 'Sorteado' : 'En preparación');
+      select.onclick = () => selectEvent(item);
+      const remove = row.querySelector('[data-delete]');
+      remove.setAttribute('aria-label', 'Eliminar ' + name);
+      remove.onclick = () => deleteEvent(item);
+      content.querySelector('#eventList').append(row);
+    }
+    content.querySelector('#newEvent').onclick = () => {
+      const fresh = Archivo.create();
+      book.events.push(fresh);
+      selectEvent(fresh);
+    };
+    content.querySelector('#backup').onclick = () => Archivo.backup(book);
+    content.querySelector('#restore').onclick = () => $('backupFile').click();
+    UI.show('Mis sorteos', content);
+  };
+
+  $('backupFile').onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const incoming = Archivo.restore(await file.text());
+      const copies = incoming.filter(item => !item.hosted || !book.events.some(old => old.hosted?.owner === item.hosted.owner));
+      if (!copies.length) return UI.dialog('Sorteos ya guardados', 'Estos sorteos del servidor ya existen en este navegador.');
+      UI.confirm('Restaurar respaldo', 'Se agregarán ' + copies.length + ' sorteos sin sustituir los actuales. Los sorteos del servidor ya guardados se omiten.', 'Restaurar', () => {
+        for (const item of copies) {
+          if (book.events.some(other => other.id === item.id)) {
+            item.id = Archivo.id();
+            item.ev.name = (item.ev.name || 'Sorteo') + ' (copia)';
+          }
+          book.events.push(item);
+        }
+        selectEvent(copies[0]);
+      });
+    } catch {
+      UI.dialog('Respaldo inválido', 'Selecciona un archivo JSON exportado desde Amigo Secreto. Tus sorteos actuales se conservaron.');
+    }
+  };
+
+  $('organizer').hidden = false;
+  $('eventsBtn').hidden = false;
+  activate(book.events.find(item => item.id === book.active));
+  setInterval(countdown, 60000);
 })();
