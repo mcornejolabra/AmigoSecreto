@@ -4,3 +4,5 @@
 amigo-secreto-????-??-??.json
 amigo-secreto.config.php
 /dist/
+
+__pycache__/

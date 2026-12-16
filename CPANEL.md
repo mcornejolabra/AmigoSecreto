@@ -1,5 +1,36 @@
 # Amigo Secreto en cPanel
 
+## Despliegue continuo en amigo-secreto.devplus.cl
+
+El flujo [Amigo Secreto - cPanel](https://github.com/mcornejolabra/AmigoSecreto/actions/workflows/cpanel.yml) publica el contenido de la aplicación en la raíz del subdominio después de validar cada cambio de `main`. Para esta modalidad no hace falta extraer el ZIP en el hosting.
+
+### Preparación única
+
+1. En [Dominios de cPanel](https://docs.cpanel.net/cpanel/domains/domains/) crea `amigo-secreto.devplus.cl` con su propia carpeta, por ejemplo `/home/USUARIO/amigo-secreto.devplus.cl/`. Deja desmarcada la opción de compartir la raíz del dominio principal. Comprueba que el DNS apunte al hosting y que HTTPS tenga un certificado válido. Si administras el DNS fuera de cPanel, crea allí el registro indicado por tu proveedor.
+2. Configura PHP y MySQL según el apartado 1 de esta guía. Copia [la plantilla de configuración](./amigo-secreto.config.example.php) a `/home/USUARIO/amigo-secreto.config.php`, completa los cuatro campos y mantenla fuera de todas las carpetas públicas. Si la raíz del subdominio se encuentra dentro de `public_html/`, la aplicación también busca el archivo en el directorio superior a `public_html/`.
+3. Crea una [cuenta FTP dedicada](https://docs.cpanel.net/cpanel/files/ftp-accounts/) cuya carpeta inicial sea exactamente la raíz del subdominio. El servidor debe admitir FTPS explícito con un certificado válido y el cambio de nombre de archivos. Evita la cuenta principal de cPanel.
+4. En [GitHub → Settings → Environments → production](https://github.com/mcornejolabra/AmigoSecreto/settings/environments) crea los siguientes **Environment secrets**. Las credenciales de MySQL y la clave de publicación permanecen en el servidor.
+
+| Secreto | Valor |
+| --- | --- |
+| `FTPS_HOST` | Nombre de servidor FTP indicado por el hosting, sin protocolo, puerto ni ruta. Debe coincidir con su certificado TLS. |
+| `FTPS_USER` | Usuario completo de la cuenta FTP dedicada |
+| `FTPS_PASSWORD` | Contraseña de esa cuenta |
+
+El puerto predeterminado es 21. Para otro puerto de FTPS explícito, crea la variable de entorno `FTPS_PORT` en GitHub. Mantén el entorno limitado a la rama `main`.
+
+### Primera publicación y actualizaciones
+
+Usa **Run workflow** en [GitHub Actions](https://github.com/mcornejolabra/AmigoSecreto/actions/workflows/cpanel.yml) con la rama `main` cuando termines la preparación. Si falta el DNS, el paso de publicación se omite y debes ejecutar el flujo de nuevo una vez que resuelva.
+
+En adelante, abre un pull request hacia `main`. La validación ejecuta pruebas de JavaScript, PHP 8.4, MySQL 8.4 y del publicador sin credenciales del hosting. Al fusionarse el cambio se repiten las pruebas y se publica la revisión vigente de `main`. Los cambios de la base de datos y la gestión de sorteos son independientes de la subida de archivos.
+
+Antes de sustituir archivos, el publicador verifica un marcador temporal por HTTPS. Luego transfiere los archivos con nombres temporales y los renombra uno a uno, con `index.php` al final. Conserva los archivos ajenos al paquete. Un fallo durante los renombrados podría dejar versiones mezcladas. Si ocurre, vuelve a ejecutar el flujo sobre la última revisión. Para revertir código crea un pull request de reversión. La comprobación final verifica la portada y la API sin crear sorteos reales.
+
+Si falla la comprobación de portada, revisa que no haya un `index.html` antiguo que tenga prioridad sobre `index.php`. Para comprobar el flujo de invitaciones del apartado 3, usa `https://amigo-secreto.devplus.cl/index.php`.
+
+## Instalación manual con ZIP
+
 El ZIP instala la aplicación en `public_html/amigo-secreto/`. **Extráelo en el directorio principal de la cuenta, un nivel por encima de `public_html`.** El archivo de configuración privado debe quedar al lado de esa carpeta.
 
 ## 1. Preparar el dominio y MySQL
@@ -32,7 +63,7 @@ La estructura final para el dominio principal debe quedar así.
         └── js/
 ```
 
-Si la raíz del dominio es otra, mueve la carpeta pública `amigo-secreto` a esa raíz. PHP busca la configuración en el directorio superior a la raíz del dominio. Puedes definir la variable de entorno `AMIGO_CONFIG` con la ruta absoluta del archivo privado si necesitas otra ubicación.
+Si la raíz del dominio es otra, mueve la carpeta pública `amigo-secreto` a esa raíz. PHP busca la configuración fuera de `public_html` o, si la ruta no incluye esa carpeta, en el directorio superior a la raíz del dominio. Puedes definir la variable de entorno `AMIGO_CONFIG` con la ruta absoluta del archivo privado si necesitas otra ubicación.
 
 ## 3. Verificar con tres nombres de prueba
 

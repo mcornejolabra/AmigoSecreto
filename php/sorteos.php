@@ -5,7 +5,11 @@ const LIFETIME_SECONDS = 90 * 86400;
 
 function readConfig(): array
 {
-    $file = getenv('AMIGO_CONFIG') ?: dirname($_SERVER['DOCUMENT_ROOT']) . '/amigo-secreto.config.php';
+    // Algunos proveedores crean el subdominio dentro del sitio principal.
+    $documentRoot = $_SERVER['DOCUMENT_ROOT'];
+    $privateDir = preg_match('~^(.+)/public_html(?:/|$)~', $documentRoot, $match)
+        ? $match[1] : dirname($documentRoot);
+    $file = getenv('AMIGO_CONFIG') ?: $privateDir . '/amigo-secreto.config.php';
     $config = is_readable($file) ? require $file : null;
     foreach (['host', 'database', 'username', 'password', 'publish_key'] as $name) {
         if (!is_string($config[$name] ?? null) || trim($config[$name]) === '') {

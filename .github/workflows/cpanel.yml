@@ -1,0 +1,104 @@
+name: Amigo Secreto - cPanel
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    name: Validar PHP 8.4 y MySQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+          MYSQL_DATABASE: sorteos_ci
+          MYSQL_USER: pruebas_ci
+          MYSQL_PASSWORD: pruebas_locales
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Validar el código y las reglas del sorteo
+        run: |
+          for file in *.php php/*.php; do php -l "$file"; done
+          for file in js/*.js; do node --check "$file"; done
+          node --test tests/*.test.mjs
+          python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Comprobar el paquete de producción con MySQL temporal
+        run: |
+          python3 scripts/empaquetar-cpanel.py
+          unzip -q dist/AmigoSecreto-cPanel-PHP84-MySQL.zip -d "$RUNNER_TEMP/cpanel"
+          bash scripts/probar-cpanel.sh "$RUNNER_TEMP/cpanel"
+
+  destino:
+    name: Comprobar disponibilidad del subdominio
+    needs: validar
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      disponible: ${{ steps.dns.outputs.disponible }}
+    steps:
+      - id: dns
+        name: Verificar DNS antes de solicitar acceso a producción
+        run: |
+          if getent ahosts amigo-secreto.devplus.cl >/dev/null; then
+            echo 'disponible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'disponible=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::Falta el DNS de amigo-secreto.devplus.cl. Publicación pendiente.'
+            echo 'Sin publicación. Cuando esté listo el subdominio, ejecuta este flujo en main con Run workflow.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  publicar:
+    name: Publicar en cPanel
+    needs: destino
+    if: needs.destino.outputs.disponible == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: production-amigo-secreto
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://amigo-secreto.devplus.cl/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar archivos públicos y comprobar la revisión
+        run: |
+          python3 scripts/empaquetar-cpanel.py
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" || {
+            echo '::error::Hay cambios más recientes en main. Ejecuta la última revisión.'
+            exit 1
+          }
+      - name: Publicar por FTPS y verificar por HTTPS
+        env:
+          FTPS_HOST: ${{ secrets.FTPS_HOST }}
+          FTPS_USER: ${{ secrets.FTPS_USER }}
+          FTPS_PASSWORD: ${{ secrets.FTPS_PASSWORD }}
+          FTPS_PORT: ${{ vars.FTPS_PORT }}
+        run: python3 scripts/publicar.py
