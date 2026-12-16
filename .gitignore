@@ -2,3 +2,5 @@
 *.sqlite
 *.sqlite-*
 amigo-secreto-????-??-??.json
+amigo-secreto.config.php
+/dist/

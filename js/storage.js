@@ -44,11 +44,15 @@ globalThis.Archivo = (() => {
     check(Array.isArray(data.status) && data.status.length === people.length &&
       data.status.every(status => statuses.includes(status)));
     if (data.hosted) {
-      const { owner, tokens, origin, expires } = data.hosted;
+      const { owner, tokens, origin, expires, path } = data.hosted;
       check(result && typeof origin === 'string' && Array.isArray(tokens) && tokens.length === people.length);
       check([owner, ...tokens].every(token => typeof token === 'string' && /^[a-f0-9]{48}$/.test(token)));
       check(Number.isSafeInteger(expires));
       event.hosted = { owner, tokens, origin, expires };
+      if (path !== undefined) {
+        check(typeof path === 'string' && path.startsWith('/'));
+        event.hosted.path = path;
+      }
     }
     event.id = data.id;
     event.status = data.status;

@@ -2,6 +2,12 @@
 
 Abre `index.html` o `amigo-secreto.html` en un navegador moderno. La portada conserva la dirección de la página original para que funcionen las invitaciones anteriores. Las fuentes, las ilustraciones y las bibliotecas se cargan desde el proyecto.
 
+## Publicar en cPanel con PHP 8.4 y MySQL
+
+Sigue la [guía de instalación](CPANEL.md). El paquete para el dominio principal usa `index.php`, `api.php` y PDO MySQL. Funciona en una subcarpeta, sin Node.js, Composer ni reglas de reescritura. Para regenerar el ZIP desde el repositorio ejecuta `python3 scripts/empaquetar-cpanel.py`. El paquete queda en `dist/` e incluye únicamente una plantilla vacía de configuración.
+
+Para comprobar una instalación de prueba define `AMIGO_TEST_URL` con la URL completa de `index.php` y `AMIGO_TEST_KEY` con su clave de publicación. Ejecuta `node tests/php-mysql.mjs` en el equipo de desarrollo. La prueba crea un sorteo temporal y lo revoca al terminar.
+
 ## Organizar el intercambio
 
 1. Escribe el nombre, el presupuesto y la fecha si los conoces. La cuenta regresiva usa la fecha local del dispositivo.
@@ -26,7 +32,7 @@ Publica los dos archivos HTML junto con las carpetas `assets/`, `css/` y `js/`, 
 
 Cada enlace estático contiene los datos del intercambio, un destinatario y sus deseos en forma codificada. Cualquier persona que lo tenga puede leer el resultado. Estos enlaces siguen funcionando si vuelves a sortear. Las aperturas en otros dispositivos no se registran.
 
-## Servidor opcional
+## Servidor anterior de Node.js y SQLite
 
 Para crear enlaces revocables y consultar aperturas, ejecuta el servidor desde la raíz del proyecto. Se probó con Node.js 22.15.1 y su módulo integrado `node:sqlite`.
 

@@ -93,7 +93,7 @@
     $('useServer').checked = false;
     $('publishKey').value = '';
     $('exclusions').open = !!event.ex.length;
-    $('privateOption').open = false;
+    $('privateOption').open = Compartir.php;
     $('people').replaceChildren();
     countdown();
     renderParticipants();
@@ -274,7 +274,7 @@
   }
 
   function deleteEvent(item) {
-    const revoke = item.hosted && item.hosted.origin === location.origin && Compartir.available;
+    const revoke = item.hosted && Compartir.sameServer(item.hosted);
     const message = revoke
       ? 'También se revocarán los enlaces del servidor.'
       : 'Se eliminará la copia local. Los enlaces compartidos seguirán funcionando.';

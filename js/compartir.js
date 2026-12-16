@@ -1,6 +1,14 @@
 globalThis.Compartir = (() => {
   'use strict';
   const available = document.documentElement.hasAttribute('data-server');
+  const php = document.documentElement.dataset.server === 'php';
+  const page = new URL(php ? 'index.php' : 'amigo-secreto.html', location.href);
+
+  function sameServer(hosted) {
+    if (!available || hosted.origin !== location.origin) return false;
+    // Los primeros sorteos del servidor Node se publicaban en la raíz del dominio.
+    return (hosted.path ?? '/amigo-secreto.html') === page.pathname;
+  }
 
   function base(value) {
     try {
@@ -48,9 +56,9 @@ globalThis.Compartir = (() => {
 
   function link(event, index) {
     if (event.hosted) {
-      const { origin, tokens, expires } = event.hosted;
-      if (origin !== location.origin || expires <= Date.now()) return '';
-      return origin + '/amigo-secreto.html#id-' + tokens[index];
+      const { tokens, expires } = event.hosted;
+      if (!sameServer(event.hosted) || expires <= Date.now()) return '';
+      return page.href + '#id-' + tokens[index];
     }
     const url = base(event.base);
     return url ? url + '#gift-' + encode(payload(event, event.people[index])) : '';
@@ -77,11 +85,17 @@ globalThis.Compartir = (() => {
 
   async function api(action, data) {
     if (!available) throw new Error('Este enlace requiere el servidor donde se creó el sorteo.');
-    const response = await fetch('/api/' + action, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000)
-    });
-    const value = await response.json();
+    const endpoint = php ? 'api.php?action=' + encodeURIComponent(action) : 'api/' + action;
+    let response, value;
+    try {
+      response = await fetch(new URL(endpoint, page), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000)
+      });
+      value = await response.json();
+    } catch {
+      throw new Error('No se pudo contactar al servidor del sorteo. Comprueba la conexión y la instalación.');
+    }
     if (!response.ok) throw new Error(value.error || 'El servidor no pudo completar la operación.');
     return value;
   }
@@ -89,13 +103,13 @@ globalThis.Compartir = (() => {
   async function publish(event, key) {
     const items = event.people.map(person => payload(event, person));
     const data = await api('create', { items, key });
-    return { ...data, origin: location.origin };
+    return { ...data, origin: location.origin, path: page.pathname };
   }
 
   async function manage(event, action) {
-    if (event.hosted.origin !== location.origin) throw new Error('Abre este intercambio en su servidor original.');
+    if (!sameServer(event.hosted)) throw new Error('Abre este intercambio en la dirección original del servidor.');
     return api(action, { owner: event.hosted.owner });
   }
 
-  return { available, base, link, payload, drawQR, decode, publish, manage, api };
+  return { available, php, sameServer, base, link, payload, drawQR, decode, publish, manage, api };
 })();
