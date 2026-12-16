@@ -4,7 +4,7 @@ Abre `index.html` o `amigo-secreto.html` en un navegador moderno. La portada con
 
 ## Publicar en cPanel con PHP 8.4 y MySQL
 
-Sigue la [guía de instalación](CPANEL.md). El paquete para el dominio principal usa `index.php`, `api.php` y PDO MySQL. Funciona en una subcarpeta, sin Node.js, Composer ni reglas de reescritura. Para regenerar el ZIP desde el repositorio ejecuta `python3 scripts/empaquetar-cpanel.py`. El paquete queda en `dist/` e incluye únicamente una plantilla vacía de configuración.
+Consulta la [guía de despliegue continuo desde main al subdominio](CPANEL.md) y las instrucciones de instalación manual. El paquete para el dominio principal usa `index.php`, `api.php` y PDO MySQL. Funciona en una subcarpeta, sin Node.js, Composer ni reglas de reescritura. Para regenerar el ZIP desde el repositorio ejecuta `python3 scripts/empaquetar-cpanel.py`. El paquete queda en `dist/` e incluye únicamente una plantilla vacía de configuración.
 
 Para comprobar una instalación de prueba define `AMIGO_TEST_URL` con la URL completa de `index.php` y `AMIGO_TEST_KEY` con su clave de publicación. Ejecuta `node tests/php-mysql.mjs` en el equipo de desarrollo. La prueba crea un sorteo temporal y lo revoca al terminar.
 
